@@ -31,7 +31,9 @@
   }
 
   async function fetchDecrypt(key, url) {
-    const res = await fetch(url);
+    // Evita que el navegador reutilice una version vieja cifrada
+    const bust = url.includes("?") ? "&" : "?";
+    const res = await fetch(url + bust + "v=" + encodeURIComponent(CONFIG.v || "1"), { cache: "no-store" });
     if (!res.ok) throw new Error("network");
     const buf = new Uint8Array(await res.arrayBuffer());
     return crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));

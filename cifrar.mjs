@@ -223,8 +223,14 @@ writeFileSync(join(OUT, "styles.css"), css);
 const publicHead = head
   .replace(/<link[^>]+href="styles\.css"[^>]*>/i, "")
   .trim();
+const buildId = Date.now().toString(36);
 const loader = readFileSync(join(ROOT, "acceso.js"), "utf8")
-  .replace("__CONFIG__", JSON.stringify({ salt: state.salt, iterations: ITERATIONS, payload: "d/" + payloadFile }));
+  .replace("__CONFIG__", JSON.stringify({
+    salt: state.salt,
+    iterations: ITERATIONS,
+    payload: "d/" + payloadFile,
+    v: buildId,
+  }));
 
 const page = `<!DOCTYPE html>
 <html lang="es">
