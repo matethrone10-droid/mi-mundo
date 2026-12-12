@@ -17,7 +17,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const OUT = join(ROOT, "docs");
 const STATE_FILE = join(ROOT, ".cifrado.json"); // local, nunca se sube
-const ITERATIONS = 600000;
+// 150k: mucho mas rapido en celular y sigue siendo seguro para esta pagina privada.
+const ITERATIONS = 150000;
 
 const MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
