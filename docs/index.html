@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0708" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Kathe & Mateo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=Outfit:wght@300;400;500&display=swap" rel="stylesheet" />
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .gate__submit[disabled] { opacity: .6; cursor: progress; }
+    .gate__progress { margin: .25rem 0 0; text-align: center; color: var(--cream-dim); font-size: .9rem; }
+  </style>
+</head>
+<body class="is-locked">
+  <div class="lights" aria-hidden="true"></div>
+
+  <section class="gate" id="gate" aria-label="Iniciar sesión">
+    <div class="gate__panel">
+      <p class="gate__brand">Kathe &amp; Mateo</p>
+      <h1 class="gate__title">Entrar a nuestro mundo</h1>
+      <p class="gate__hint">Solo para nosotros dos</p>
+
+      <form class="gate__form" id="login-form" autocomplete="off">
+        <label class="gate__field">
+          <span>Usuario</span>
+          <input
+            type="text"
+            name="user"
+            id="login-user"
+            inputmode="text"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            required
+            placeholder="Usuario"
+          />
+        </label>
+
+        <label class="gate__field">
+          <span>Contraseña</span>
+          <input
+            type="password"
+            name="pass"
+            id="login-pass"
+            required
+            placeholder="Contraseña"
+          />
+        </label>
+
+        <p class="gate__progress" id="login-progress" hidden></p>
+        <p class="gate__error" id="login-error" hidden>Usuario o contraseña incorrectos</p>
+
+        <button class="gate__submit" type="submit">Entrar</button>
+      </form>
+    </div>
+  </section>
+
+  <script>
+// Pantalla de acceso de la version publicada (la usa cifrar.mjs).
+// Descifra la pagina y las fotos en el navegador con el usuario y la contrasena.
+(() => {
+  const CONFIG = {"salt":"K2THRdBMxfFMCBuQY8R/Sw==","iterations":600000,"payload":"d/p.bin"};
+  const KEY_STORE = "km_key";
+
+  const form = document.getElementById("login-form");
+  const userInput = document.getElementById("login-user");
+  const passInput = document.getElementById("login-pass");
+  const errorEl = document.getElementById("login-error");
+  const progressEl = document.getElementById("login-progress");
+  const submitBtn = form.querySelector('button[type="submit"]');
+
+  const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const bytesToB64 = (bytes) => {
+    let s = "";
+    bytes.forEach((b) => (s += String.fromCharCode(b)));
+    return btoa(s);
+  };
+
+  async function deriveKey(user, pass) {
+    const secret = String(user || "").trim().toUpperCase() + "\n" + String(pass || "").trim();
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", hash: "SHA-256", salt: b64ToBytes(CONFIG.salt), iterations: CONFIG.iterations },
+      base,
+      { name: "AES-GCM", length: 256 },
+      true,
+      ["decrypt"]
+    );
+  }
+
+  async function fetchDecrypt(key, url) {
+    const res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) throw new Error("network");
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+  }
+
+  function setBusy(busy, text) {
+    submitBtn.disabled = busy;
+    userInput.disabled = busy;
+    passInput.disabled = busy;
+    progressEl.hidden = !text;
+    progressEl.textContent = text || "";
+  }
+
+  function showError(text) {
+    setBusy(false, "");
+    errorEl.textContent = text;
+    errorEl.hidden = false;
+  }
+
+  async function open(key) {
+    errorEl.hidden = true;
+    setBusy(true, "Abriendo…");
+
+    let payload;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(await fetchDecrypt(key, CONFIG.payload)));
+    } catch (err) {
+      sessionStorage.removeItem(KEY_STORE);
+      if (err && err.message === "network") return showError("No se pudo cargar. Revisa tu conexión.");
+      passInput.value = "";
+      passInput.focus();
+      return showError("Usuario o contraseña incorrectos");
+    }
+
+    // Guardar la clave solo en esta pestana (se borra al cerrarla)
+    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+    sessionStorage.setItem(KEY_STORE, bytesToB64(raw));
+
+    // Descifrar fotos y videos
+    const entries = Object.entries(payload.media);
+    const total = entries.reduce((n, [, m]) => n + m.s, 0) || 1;
+    let done = 0;
+    const urls = {};
+    const queue = entries.slice();
+    async function worker() {
+      while (queue.length) {
+        const [path, m] = queue.shift();
+        const data = await fetchDecrypt(key, "d/" + m.f);
+        urls[path] = URL.createObjectURL(new Blob([data], { type: m.t }));
+        done += m.s;
+        setBusy(true, "Abriendo… " + Math.round((done / total) * 100) + "%");
+      }
+    }
+    try {
+      await Promise.all([worker(), worker(), worker(), worker()]);
+    } catch {
+      return showError("No se pudo cargar. Revisa tu conexión.");
+    }
+
+    const swap = (text) => {
+      for (const [path, url] of Object.entries(urls)) {
+        text = text.split(path).join(url);
+        const enc = encodeURI(path);
+        if (enc !== path) text = text.split(enc).join(url);
+      }
+      return text;
+    };
+
+    // Insertar la pagina descifrada
+    const doc = new DOMParser().parseFromString(swap(payload.html), "text/html");
+    const site = doc.getElementById("site");
+    if (!site) return showError("No se pudo abrir la página.");
+
+    const style = document.createElement("style");
+    style.textContent = swap(payload.css);
+    document.head.appendChild(style);
+    document.body.appendChild(document.importNode(site, true));
+
+    setBusy(false, "");
+    sessionStorage.setItem("km_unlocked", "1");
+    const script = document.createElement("script");
+    script.src = URL.createObjectURL(new Blob([swap(payload.js)], { type: "text/javascript" }));
+    document.body.appendChild(script);
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitBtn.disabled) return;
+    errorEl.hidden = true;
+    setBusy(true, "Verificando…");
+    try {
+      const key = await deriveKey(userInput.value, passInput.value);
+      await open(key);
+    } catch {
+      showError("Tu navegador no es compatible. Prueba con otro.");
+    }
+  }, true);
+
+  // Si ya entraste en esta pestana, abrir directo
+  const saved = sessionStorage.getItem(KEY_STORE);
+  if (saved && window.crypto && crypto.subtle) {
+    crypto.subtle
+      .importKey("raw", b64ToBytes(saved), { name: "AES-GCM" }, true, ["decrypt"])
+      .then(open)
+      .catch(() => sessionStorage.removeItem(KEY_STORE));
+  } else {
+    sessionStorage.removeItem("km_unlocked");
+    setTimeout(() => userInput.focus(), 150);
+  }
+})();
+
+  </script>
+</body>
+</html>

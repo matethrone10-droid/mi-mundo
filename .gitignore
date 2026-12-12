@@ -1,0 +1,8 @@
+# Solo se sube la version cifrada (docs/) y las herramientas para generarla.
+# Las fotos, videos, index.html, script.js y styles.css originales NUNCA se suben.
+/*
+!/.gitignore
+!/docs/
+!/cifrar.mjs
+!/acceso.js
+!/publicar.ps1
