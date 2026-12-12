@@ -64,15 +64,32 @@ if (!/id="site"/.test(html)) fail('No encuentro el contenedor id="site" en index
 
 const refs = new Set();
 for (const text of [html, js, css]) {
-  for (const m of text.matchAll(/["'(]\s*((?:\.\/)?FOTOS\/[^"'()<>]+?)\s*["')]/g)) {
+  for (const m of text.matchAll(/["'(]\s*((?:\.\/)?(?:FOTOS|musica)\/[^"'()<>]+?)\s*["')]/g)) {
     refs.add(m[1].replace(/^\.\//, ""));
   }
 }
-const media = [...refs].sort();
-for (const ref of media) {
+let media = [...refs].sort();
+const skipped = [];
+media = media.filter((ref) => {
   const ext = extname(ref).toLowerCase();
   if (!MIME[ext]) fail(`Tipo de archivo no soportado: ${ref}`);
-  if (!existsSync(join(ROOT, decodeURI(ref)))) fail(`La pagina usa ${ref} pero el archivo no existe`);
+  const full = join(ROOT, decodeURI(ref));
+  if (existsSync(full)) return true;
+  if (ref.startsWith("musica/")) {
+    skipped.push(ref);
+    console.warn(`Aviso: falta ${ref}. La musica no se publicara hasta que la agregues.`);
+    return false;
+  }
+  fail(`La pagina usa ${ref} pero el archivo no existe`);
+  return false;
+});
+
+let htmlForPayload = html;
+let jsForPayload = js;
+for (const ref of skipped) {
+  // Quitar referencias al audio faltante para que la pagina cifrada no se rompa
+  htmlForPayload = htmlForPayload.split(ref).join("");
+  jsForPayload = jsForPayload.split(ref).join("");
 }
 
 let state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : null;
@@ -100,8 +117,16 @@ function isVideoExt(ext) {
   return [".mp4", ".m4v", ".mov", ".webm"].includes(ext);
 }
 
+function isAudioExt(ext) {
+  return [".mp3", ".m4a", ".wav", ".ogg"].includes(ext);
+}
+
 async function optimizeForWeb(ref, raw) {
   const ext = extname(ref).toLowerCase();
+
+  if (isAudioExt(ext)) {
+    return { data: raw, mime: MIME[ext] };
+  }
 
   if (isVideoExt(ext)) {
     const dir = mkdtempSync(join(tmpdir(), "km-vid-"));
@@ -185,7 +210,10 @@ for (const ref of media) {
 for (const ref of Object.keys(state.files)) if (!media.includes(ref)) delete state.files[ref];
 
 const payloadFile = "p.bin";
-writeFileSync(join(OUT, "d", payloadFile), encrypt(Buffer.from(JSON.stringify({ v: 1, html, js, css, media: manifest }))));
+writeFileSync(
+  join(OUT, "d", payloadFile),
+  encrypt(Buffer.from(JSON.stringify({ v: 1, html: htmlForPayload, js: jsForPayload, css, media: manifest })))
+);
 keep.add(payloadFile);
 
 for (const f of readdirSync(join(OUT, "d"))) if (!keep.has(f)) rmSync(join(OUT, "d", f));
