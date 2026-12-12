@@ -657,6 +657,38 @@ body.is-resuming .gate__progress {
   font-size: clamp(0.95rem, 3.5vw, 1.05rem);
 }
 
+/* —— Dias juntos (final de la pagina) —— */
+.together {
+  text-align: center;
+  padding: 2.5rem var(--pad-r) calc(6.5rem + env(safe-area-inset-bottom)) var(--pad-x);
+  background: #0a0708;
+}
+
+.together__heart {
+  display: inline-block;
+  font-size: clamp(2.6rem, 11vw, 3.6rem);
+  line-height: 1;
+  color: var(--rose);
+  text-shadow: 0 0 22px rgba(181, 106, 106, 0.55);
+  animation: heartbeat 1.6s ease-in-out infinite;
+}
+
+.together .days {
+  margin: 0.9rem 0 0;
+}
+
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1); }
+  14% { transform: scale(1.18); }
+  28% { transform: scale(1); }
+  42% { transform: scale(1.12); }
+  70% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .together__heart { animation: none; }
+}
+
 /* —— Reveal —— */
 .reveal {
   opacity: 0;
