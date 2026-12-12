@@ -45,7 +45,27 @@
     progressEl.textContent = text || "";
   }
 
+  function showResumeScreen(text) {
+    // Si ya hay sesion, no mostrar el formulario otra vez
+    document.body.classList.add("is-resuming");
+    form.querySelectorAll(".gate__field").forEach((el) => {
+      el.hidden = true;
+    });
+    submitBtn.hidden = true;
+    errorEl.hidden = true;
+    const hint = document.querySelector(".gate__hint");
+    const title = document.querySelector(".gate__title");
+    if (hint) hint.textContent = "Un momento…";
+    if (title) title.textContent = "Entrando";
+    setBusy(true, text || "Entrando…");
+  }
+
   function showError(text) {
+    document.body.classList.remove("is-resuming");
+    form.querySelectorAll(".gate__field").forEach((el) => {
+      el.hidden = false;
+    });
+    submitBtn.hidden = false;
     setBusy(false, "");
     errorEl.textContent = text;
     errorEl.hidden = false;
@@ -199,10 +219,24 @@
 
   const saved = sessionStorage.getItem(KEY_STORE);
   if (saved && window.crypto && crypto.subtle) {
+    // Recarga con sesion guardada: no pedir login otra vez, solo cargar
+    showResumeScreen("Entrando…");
     crypto.subtle
       .importKey("raw", b64ToBytes(saved), { name: "AES-GCM" }, true, ["decrypt"])
       .then(open)
-      .catch(() => sessionStorage.removeItem(KEY_STORE));
+      .catch(() => {
+        sessionStorage.removeItem(KEY_STORE);
+        document.body.classList.remove("is-resuming");
+        form.querySelectorAll(".gate__field").forEach((el) => {
+          el.hidden = false;
+        });
+        submitBtn.hidden = false;
+        const hint = document.querySelector(".gate__hint");
+        const title = document.querySelector(".gate__title");
+        if (hint) hint.textContent = "Solo para nosotros dos";
+        if (title) title.textContent = "Entrar a nuestro mundo";
+        setBusy(false, "");
+      });
   } else {
     sessionStorage.removeItem("km_unlocked");
     setTimeout(() => userInput.focus(), 150);

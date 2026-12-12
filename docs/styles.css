@@ -80,6 +80,20 @@ body.is-unlocked .gate {
   display: none !important;
 }
 
+body.is-resuming .gate__form .gate__field,
+body.is-resuming .gate__submit,
+body.is-resuming .gate__error {
+  display: none !important;
+}
+
+body.is-resuming .gate__progress {
+  margin-top: 1.25rem;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-style: italic;
+  color: var(--gold);
+}
+
 /* —— Login gate —— */
 .gate {
   position: fixed;
