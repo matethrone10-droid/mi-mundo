@@ -269,9 +269,37 @@
       });
   }
 
+  // Los navegadores (sobre todo iPhone) solo dejan sonar audio si empieza con un toque.
+  // Al tocar "Entrar" se reproduce un silencio corto en este reproductor, y la pagina
+  // lo reutiliza despues para que la musica empiece sola al abrirse.
+  function unlockAudio() {
+    if (window.__kmAudio) return;
+    try {
+      const n = 800;
+      const wav = new Uint8Array(44 + n);
+      const v = new DataView(wav.buffer);
+      const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+      str(0, "RIFF"); v.setUint32(4, 36 + n, true); str(8, "WAVE"); str(12, "fmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true);
+      v.setUint16(34, 8, true); str(36, "data"); v.setUint32(40, n, true); wav.fill(128, 44);
+
+      const audio = new Audio();
+      audio.setAttribute("playsinline", "");
+      audio.preload = "auto";
+      audio.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+      const p = audio.play();
+      if (p && p.catch) p.catch(() => {});
+      window.__kmAudio = audio;
+    } catch {
+      // sin audio: la musica empezara con el primer toque
+    }
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitBtn.disabled) return;
+    unlockAudio();
     errorEl.hidden = true;
     setBusy(true, "Verificando…");
     try {
