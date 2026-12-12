@@ -6,3 +6,7 @@
 !/cifrar.mjs
 !/acceso.js
 !/publicar.ps1
+
+node_modules/
+package-lock.json
+.tmp/

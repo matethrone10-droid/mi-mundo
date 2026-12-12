@@ -1,24 +1,26 @@
 // Cifra la pagina y sus fotos/videos para publicarla de forma privada.
 //
 // Lee index.html, script.js, styles.css y las fotos/videos que usa la pagina,
-// y escribe en la carpeta docs/ una version cifrada (AES-256-GCM, clave derivada
-// del usuario + contrasena con PBKDF2-SHA256). Solo docs/ se sube a GitHub.
-//
-// El usuario y la contrasena se leen de las constantes USER y PASS de script.js,
-// asi que para cambiarlos basta con editarlas ahi y volver a publicar.
+// comprime medios para web y escribe en docs/ una version cifrada.
 //
 // Uso:  node cifrar.mjs
 
 import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import sharp from "sharp";
 
+const execFileAsync = promisify(execFile);
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const OUT = join(ROOT, "docs");
-const STATE_FILE = join(ROOT, ".cifrado.json"); // local, nunca se sube
-// 150k: mucho mas rapido en celular y sigue siendo seguro para esta pagina privada.
+const STATE_FILE = join(ROOT, ".cifrado.json");
 const ITERATIONS = 150000;
+// Si cambias esto, se vuelven a comprimir/cifrar todos los medios.
+const OPT_TAG = "web-v2-1400-q78-720crf28";
 
 const MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
@@ -32,6 +34,14 @@ function fail(msg) {
   process.exit(1);
 }
 
+function findFfmpeg() {
+  const candidates = [
+    "ffmpeg",
+    "C:\\Users\\DanyelSG\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0.1-full_build\\bin\\ffmpeg.exe",
+  ];
+  return candidates[0];
+}
+
 const read = (name) => {
   const p = join(ROOT, name);
   if (!existsSync(p)) fail(`No encuentro ${name}`);
@@ -42,19 +52,16 @@ const html = read("index.html");
 const js = read("script.js");
 const css = read("styles.css");
 
-// --- Usuario y contrasena (de script.js) ---
 const user = js.match(/const\s+USER\s*=\s*["'`]([^"'`]*)["'`]/)?.[1];
 const pass = js.match(/const\s+PASS\s*=\s*["'`]([^"'`]*)["'`]/)?.[1];
 if (!user || !pass) fail("No encuentro const USER y const PASS en script.js");
 const secret = user.trim().toUpperCase() + "\n" + pass.trim();
 
-// --- Partes publicas de index.html: <head> y la pantalla de acceso ---
 const head = html.match(/<head>([\s\S]*?)<\/head>/i)?.[1];
 const gate = html.match(/<section class="gate"[\s\S]*?<\/section>/i)?.[0];
 if (!head || !gate) fail('No encuentro <head> o <section class="gate"> en index.html');
 if (!/id="site"/.test(html)) fail('No encuentro el contenedor id="site" en index.html');
 
-// --- Fotos/videos que usa la pagina ---
 const refs = new Set();
 for (const text of [html, js, css]) {
   for (const m of text.matchAll(/["'(]\s*((?:\.\/)?FOTOS\/[^"'()<>]+?)\s*["')]/g)) {
@@ -68,12 +75,18 @@ for (const ref of media) {
   if (!existsSync(join(ROOT, decodeURI(ref)))) fail(`La pagina usa ${ref} pero el archivo no existe`);
 }
 
-// --- Estado local: sal fija y cache de archivos ya cifrados ---
 let state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : null;
 const secretTag = createHash("sha256").update("km-check\n" + secret).digest("hex");
-if (!state || state.secretTag !== secretTag || state.iterations !== ITERATIONS) {
-  // Contrasena nueva (o primera vez): nueva sal y se vuelve a cifrar todo.
-  state = { salt: randomBytes(16).toString("base64"), iterations: ITERATIONS, secretTag, files: {} };
+if (!state || state.secretTag !== secretTag || state.iterations !== ITERATIONS || state.optTag !== OPT_TAG) {
+  state = {
+    salt: state?.salt && state.secretTag === secretTag && state.iterations === ITERATIONS
+      ? state.salt
+      : randomBytes(16).toString("base64"),
+    iterations: ITERATIONS,
+    secretTag,
+    optTag: OPT_TAG,
+    files: {},
+  };
 }
 const key = pbkdf2Sync(secret, Buffer.from(state.salt, "base64"), ITERATIONS, 32, "sha256");
 
@@ -83,37 +96,100 @@ function encrypt(buf) {
   return Buffer.concat([iv, c.update(buf), c.final(), c.getAuthTag()]);
 }
 
+function isVideoExt(ext) {
+  return [".mp4", ".m4v", ".mov", ".webm"].includes(ext);
+}
+
+async function optimizeForWeb(ref, raw) {
+  const ext = extname(ref).toLowerCase();
+
+  if (isVideoExt(ext)) {
+    const dir = mkdtempSync(join(tmpdir(), "km-vid-"));
+    const input = join(dir, "in" + ext);
+    const output = join(dir, "out.mp4");
+    writeFileSync(input, raw);
+    try {
+      await execFileAsync(
+        findFfmpeg(),
+        [
+          "-y", "-i", input,
+          "-vf", "scale='min(720,iw)':-2",
+          "-c:v", "libx264", "-crf", "28", "-preset", "veryfast",
+          "-c:a", "aac", "-b:a", "96k",
+          "-movflags", "+faststart",
+          output,
+        ],
+        { windowsHide: true, maxBuffer: 20 * 1024 * 1024 }
+      );
+      const out = readFileSync(output);
+      rmSync(dir, { recursive: true, force: true });
+      return { data: out, mime: "video/mp4" };
+    } catch (err) {
+      rmSync(dir, { recursive: true, force: true });
+      console.warn(`Aviso: no pude comprimir video ${ref}, uso original. (${err.message || err})`);
+      return { data: raw, mime: MIME[ext] };
+    }
+  }
+
+  // Imagenes: max 1400px, jpeg liviano (los originales en FOTOS/ no se tocan)
+  try {
+    const data = await sharp(raw)
+      .rotate()
+      .resize({ width: 1400, height: 1400, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 78, mozjpeg: true })
+      .toBuffer();
+    return { data, mime: "image/jpeg" };
+  } catch (err) {
+    console.warn(`Aviso: no pude comprimir imagen ${ref}, uso original. (${err.message || err})`);
+    return { data: raw, mime: MIME[ext] };
+  }
+}
+
 mkdirSync(join(OUT, "d"), { recursive: true });
 
 const manifest = {};
 const keep = new Set();
 let reused = 0;
+let savedBytes = 0;
+
 for (const ref of media) {
-  const data = readFileSync(join(ROOT, decodeURI(ref)));
-  const hash = createHash("sha256").update(data).digest("hex");
+  const raw = readFileSync(join(ROOT, decodeURI(ref)));
+  const hash = createHash("sha256").update(OPT_TAG).update(raw).digest("hex");
   let entry = state.files[ref];
+
   if (!entry || entry.hash !== hash || !existsSync(join(OUT, "d", entry.file))) {
-    entry = { hash, file: randomBytes(12).toString("hex") + ".bin" };
-    writeFileSync(join(OUT, "d", entry.file), encrypt(data));
+    process.stdout.write(`Comprimiendo ${ref}... `);
+    const optimized = await optimizeForWeb(ref, raw);
+    entry = {
+      hash,
+      file: randomBytes(12).toString("hex") + ".bin",
+      mime: optimized.mime,
+      size: optimized.data.length,
+    };
+    writeFileSync(join(OUT, "d", entry.file), encrypt(optimized.data));
+    savedBytes += Math.max(0, raw.length - optimized.data.length);
+    console.log(`${(raw.length / 1024).toFixed(0)}KB -> ${(optimized.data.length / 1024).toFixed(0)}KB`);
   } else {
     reused++;
   }
+
   state.files[ref] = entry;
   keep.add(entry.file);
-  manifest[ref] = { f: entry.file, t: MIME[extname(ref).toLowerCase()], s: data.length };
+  manifest[ref] = {
+    f: entry.file,
+    t: entry.mime || MIME[extname(ref).toLowerCase()],
+    s: entry.size || raw.length,
+  };
 }
+
 for (const ref of Object.keys(state.files)) if (!media.includes(ref)) delete state.files[ref];
 
-// Contenido de la pagina (siempre se vuelve a cifrar)
 const payloadFile = "p.bin";
 writeFileSync(join(OUT, "d", payloadFile), encrypt(Buffer.from(JSON.stringify({ v: 1, html, js, css, media: manifest }))));
 keep.add(payloadFile);
 
-// Borrar archivos cifrados viejos
 for (const f of readdirSync(join(OUT, "d"))) if (!keep.has(f)) rmSync(join(OUT, "d", f));
 
-// --- Pagina publica (solo la pantalla de acceso) ---
-// styles.css solo tiene el diseno (sin fotos ni textos), asi que puede ir sin cifrar.
 writeFileSync(join(OUT, "styles.css"), css);
 
 const publicHead = head
@@ -149,4 +225,5 @@ writeFileSync(join(OUT, "index.html"), page);
 writeFileSync(join(OUT, ".nojekyll"), "");
 writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
 
-console.log(`Listo: pagina cifrada en docs/ (${media.length} fotos/videos, ${media.length - reused} cifrados de nuevo).`);
+const totalOut = Object.values(manifest).reduce((n, m) => n + m.s, 0);
+console.log(`Listo: docs/ (${media.length} medios, ${media.length - reused} nuevos). Peso web ~${(totalOut / 1024 / 1024).toFixed(1)} MB. Ahorrados ~${(savedBytes / 1024 / 1024).toFixed(1)} MB.`);

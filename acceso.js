@@ -1,6 +1,5 @@
 // Pantalla de acceso de la version publicada (la usa cifrar.mjs).
 // Descifra la pagina y las fotos en el navegador con el usuario y la contrasena.
-// Optimizado para celular: abre rapido con lo esencial y descarga el resto despues.
 (() => {
   const CONFIG = __CONFIG__;
   const KEY_STORE = "km_key";
@@ -56,29 +55,6 @@
     return (type || "").startsWith("video/") || /\.(mp4|m4v|mov|webm)$/i.test(path);
   }
 
-  function isPriority(path) {
-    // Primero lo que se ve al abrir (hero + cierre)
-    return /IMG_3580|IMG_3522|IMG_3523/i.test(path);
-  }
-
-  function applyMediaUrls(root, urls) {
-    root.querySelectorAll("[data-enc-src]").forEach((el) => {
-      const path = el.dataset.encSrc;
-      const url = urls[path];
-      if (!url) return;
-      if (el.tagName === "VIDEO") {
-        el.src = url;
-      } else if (el.hasAttribute("data-src") || el.matches("button.shot")) {
-        el.setAttribute("data-src", url);
-        const img = el.tagName === "IMG" ? el : el.querySelector("img");
-        if (img) img.src = url;
-      } else if (el.tagName === "IMG") {
-        el.src = url;
-      }
-      delete el.dataset.encSrc;
-    });
-  }
-
   function swapText(text, urls) {
     for (const [path, url] of Object.entries(urls)) {
       text = text.split(path).join(url);
@@ -104,9 +80,39 @@
       }
     }
 
-    const workers = Math.min(6, Math.max(2, entries.length));
+    const workers = Math.min(8, Math.max(3, entries.length));
     await Promise.all(Array.from({ length: workers }, () => worker()));
     return urls;
+  }
+
+  function markVideosPending(root) {
+    root.querySelectorAll("video").forEach((video) => {
+      const src = video.getAttribute("src") || "";
+      if (!src.startsWith("FOTOS/")) return;
+      video.dataset.encSrc = src;
+      video.removeAttribute("src");
+      video.setAttribute("preload", "none");
+      video.load();
+      const wrap = video.closest("figure") || video.parentElement;
+      if (wrap && !wrap.querySelector(".film-loading")) {
+        const tip = document.createElement("p");
+        tip.className = "film-loading";
+        tip.textContent = "Cargando video…";
+        tip.style.cssText = "margin:.55rem 0 0;color:rgba(244,235,224,.55);font-size:.85rem;font-style:italic;";
+        wrap.appendChild(tip);
+      }
+    });
+  }
+
+  function applyVideos(urls) {
+    document.querySelectorAll("video[data-enc-src]").forEach((video) => {
+      const path = video.dataset.encSrc;
+      if (!urls[path]) return;
+      video.src = urls[path];
+      delete video.dataset.encSrc;
+      const tip = video.parentElement?.querySelector(".film-loading");
+      if (tip) tip.remove();
+    });
   }
 
   async function open(key) {
@@ -128,26 +134,21 @@
     sessionStorage.setItem(KEY_STORE, bytesToB64(raw));
 
     const allEntries = Object.entries(payload.media);
-    const priority = allEntries.filter(([path]) => isPriority(path));
-    const images = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isPriority(path));
+    const images = allEntries.filter(([path, m]) => !isVideo(path, m.t));
     const videos = allEntries.filter(([path, m]) => isVideo(path, m.t));
 
-    // 1) Descifrar solo lo esencial para abrir ya
     let urls = {};
     try {
-      setBusy(true, "Abriendo… 10%");
-      const first = await decryptMany(key, priority, (done, total) => {
-        setBusy(true, "Abriendo… " + Math.max(10, Math.round((done / total) * 35)) + "%");
+      // Todas las fotos antes de abrir, para que la galeria se vea completa
+      urls = await decryptMany(key, images, (done, total) => {
+        const pct = Math.max(5, Math.round((done / total) * 90));
+        setBusy(true, "Cargando fotos… " + pct + "%");
       });
-      Object.assign(urls, first);
     } catch {
       return showError("No se pudo cargar. Revisa tu conexión.");
     }
 
-    // 2) Pintar la pagina ya (videos/fotos restantes se llenan despues)
-    const placeholder =
-      "data:image/svg+xml," +
-      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="10"><rect width="100%" height="100%" fill="#161012"/></svg>');
+    setBusy(true, "Casi listo…");
 
     const style = document.createElement("style");
     style.textContent = swapText(payload.css, urls);
@@ -157,20 +158,7 @@
     const site = doc.getElementById("site");
     if (!site) return showError("No se pudo abrir la página.");
 
-    // Fotos/videos que aun no estan: placeholder + marca para rellenar despues
-    site.querySelectorAll("img[src], video[src], [data-src]").forEach((el) => {
-      ["src", "data-src"].forEach((attr) => {
-        const val = el.getAttribute(attr);
-        if (!val || !val.startsWith("FOTOS/")) return;
-        el.dataset.encSrc = val;
-        if (attr === "src" && el.tagName === "IMG") el.setAttribute("src", placeholder);
-        if (attr === "src" && el.tagName === "VIDEO") {
-          el.removeAttribute("src");
-          el.load();
-        }
-        if (attr === "data-src") el.setAttribute("data-src", "");
-      });
-    });
+    markVideosPending(site);
 
     const imported = document.importNode(site, true);
     document.body.appendChild(imported);
@@ -186,28 +174,14 @@
     script.src = URL.createObjectURL(new Blob([swapText(payload.js, urls)], { type: "text/javascript" }));
     document.body.appendChild(script);
 
-    // 3) Resto de fotos en segundo plano
-    decryptMany(key, images, null)
-      .then((more) => {
-        Object.assign(urls, more);
-        applyMediaUrls(document, more);
-      })
-      .catch(() => {});
-
-    // 4) Videos al final (lo mas pesado)
+    // Videos en segundo plano (ya no bloquean la entrada)
     decryptMany(key, videos, null)
-      .then((more) => {
-        Object.assign(urls, more);
-        document.querySelectorAll("video[data-enc-src]").forEach((video) => {
-          const path = video.dataset.encSrc;
-          if (more[path]) {
-            video.src = more[path];
-            video.removeAttribute("data-enc-src");
-          }
+      .then((more) => applyVideos(more))
+      .catch(() => {
+        document.querySelectorAll(".film-loading").forEach((el) => {
+          el.textContent = "No se pudo cargar el video";
         });
-        applyMediaUrls(document, more);
-      })
-      .catch(() => {});
+      });
   }
 
   form.addEventListener("submit", async (event) => {
