@@ -64,7 +64,7 @@ if (!/id="site"/.test(html)) fail('No encuentro el contenedor id="site" en index
 
 const refs = new Set();
 for (const text of [html, js, css]) {
-  for (const m of text.matchAll(/["'(]\s*((?:\.\/)?(?:FOTOS|musica)\/[^"'()<>]+?)\s*["')]/g)) {
+  for (const m of text.matchAll(/["'(]\s*((?:\.\/)?(?:FOTOS|musica|music)\/[^"'()<>]+?)\s*["')]/g)) {
     refs.add(m[1].replace(/^\.\//, ""));
   }
 }
@@ -75,7 +75,7 @@ media = media.filter((ref) => {
   if (!MIME[ext]) fail(`Tipo de archivo no soportado: ${ref}`);
   const full = join(ROOT, decodeURI(ref));
   if (existsSync(full)) return true;
-  if (ref.startsWith("musica/")) {
+  if (ref.startsWith("musica/") || ref.startsWith("music/")) {
     skipped.push(ref);
     console.warn(`Aviso: falta ${ref}. La musica no se publicara hasta que la agregues.`);
     return false;
