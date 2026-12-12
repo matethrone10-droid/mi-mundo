@@ -209,12 +209,19 @@ for (const ref of media) {
 
 for (const ref of Object.keys(state.files)) if (!media.includes(ref)) delete state.files[ref];
 
-const payloadFile = "p.bin";
+// Nombre unico por publicacion para romper cache del navegador
+const payloadFile = "p-" + Date.now().toString(36) + ".bin";
 writeFileSync(
   join(OUT, "d", payloadFile),
   encrypt(Buffer.from(JSON.stringify({ v: 1, html: htmlForPayload, js: jsForPayload, css, media: manifest })))
 );
 keep.add(payloadFile);
+// limpiar payloads viejos
+for (const f of readdirSync(join(OUT, "d"))) {
+  if (/^p([.-].*)?\.bin$/i.test(f) && f !== payloadFile) {
+    rmSync(join(OUT, "d", f), { force: true });
+  }
+}
 
 for (const f of readdirSync(join(OUT, "d"))) if (!keep.has(f)) rmSync(join(OUT, "d", f));
 
