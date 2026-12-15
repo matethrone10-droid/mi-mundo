@@ -20,7 +20,7 @@ const OUT = join(ROOT, "docs");
 const STATE_FILE = join(ROOT, ".cifrado.json");
 const ITERATIONS = 150000;
 // Si cambias esto, se vuelven a comprimir/cifrar todos los medios.
-const OPT_TAG = "web-v2-1400-q78-720crf28";
+const OPT_TAG = "web-v3-1100-q70-720crf30";
 
 const MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
@@ -140,7 +140,7 @@ async function optimizeForWeb(ref, raw) {
         [
           "-y", "-i", input,
           "-vf", "scale='min(720,iw)':-2",
-          "-c:v", "libx264", "-crf", "28", "-preset", "veryfast",
+          "-c:v", "libx264", "-crf", "30", "-preset", "veryfast",
           "-c:a", "aac", "-b:a", "96k",
           "-movflags", "+faststart",
           output,
@@ -161,8 +161,8 @@ async function optimizeForWeb(ref, raw) {
   try {
     const data = await sharp(raw)
       .rotate()
-      .resize({ width: 1400, height: 1400, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 78, mozjpeg: true })
+      .resize({ width: 1100, height: 1100, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 70, mozjpeg: true })
       .toBuffer();
     return { data, mime: "image/jpeg" };
   } catch (err) {

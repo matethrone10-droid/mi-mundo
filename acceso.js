@@ -1,5 +1,6 @@
 // Pantalla de acceso de la version publicada (la usa cifrar.mjs).
 // Descifra la pagina y las fotos en el navegador con el usuario y la contrasena.
+// Carga progresiva para que no se trabe en celular.
 (() => {
   const CONFIG = __CONFIG__;
   const KEY_STORE = "km_key";
@@ -31,9 +32,9 @@
   }
 
   async function fetchDecrypt(key, url) {
-    // Evita que el navegador reutilice una version vieja cifrada
     const bust = url.includes("?") ? "&" : "?";
-    const res = await fetch(url + bust + "v=" + encodeURIComponent(CONFIG.v || "1"), { cache: "no-store" });
+    // cache default: si ya descifraste esta version, no vuelve a bajar todo
+    const res = await fetch(url + bust + "v=" + encodeURIComponent(CONFIG.v || "1"), { cache: "default" });
     if (!res.ok) throw new Error("network");
     const buf = new Uint8Array(await res.arrayBuffer());
     return crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
@@ -48,7 +49,6 @@
   }
 
   function showResumeScreen(text) {
-    // Si ya hay sesion, no mostrar el formulario otra vez
     document.body.classList.add("is-resuming");
     form.querySelectorAll(".gate__field").forEach((el) => {
       el.hidden = true;
@@ -77,6 +77,10 @@
     return (type || "").startsWith("video/") || /\.(mp4|m4v|mov|webm)$/i.test(path);
   }
 
+  function isPriority(path) {
+    return /IMG_3580|IMG_3522|IMG_3523|WhatsApp Image 2026-12-12/i.test(path);
+  }
+
   function swapText(text, urls) {
     for (const [path, url] of Object.entries(urls)) {
       text = text.split(path).join(url);
@@ -102,19 +106,57 @@
       }
     }
 
-    const workers = Math.min(8, Math.max(3, entries.length));
+    // Pocos workers = menos trabado en celular
+    const workers = Math.min(3, Math.max(1, entries.length));
     await Promise.all(Array.from({ length: workers }, () => worker()));
     return urls;
   }
 
-  function markVideosPending(root) {
+  function applyMediaUrls(urls) {
+    document.querySelectorAll("[data-enc-src]").forEach((el) => {
+      const path = el.dataset.encSrc;
+      const url = urls[path];
+      if (!url) return;
+      if (el.tagName === "VIDEO") {
+        el.src = url;
+      } else if (el.matches("button.shot")) {
+        el.setAttribute("data-src", url);
+        const img = el.querySelector("img");
+        if (img) img.src = url;
+      } else if (el.tagName === "IMG") {
+        el.src = url;
+      }
+      delete el.dataset.encSrc;
+    });
+  }
+
+  function markPendingMedia(root, readyUrls) {
+    const placeholder =
+      "data:image/svg+xml," +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="12"><rect width="100%" height="100%" fill="#161012"/></svg>');
+
+    root.querySelectorAll("img[src], video[src], button.shot[data-src]").forEach((el) => {
+      const attrs = el.tagName === "VIDEO" || el.tagName === "IMG" ? ["src"] : ["data-src", "src"];
+      attrs.forEach((attr) => {
+        const val = el.getAttribute(attr);
+        if (!val || !val.startsWith("FOTOS/")) return;
+        if (readyUrls[val]) {
+          el.setAttribute(attr, readyUrls[val]);
+          return;
+        }
+        el.dataset.encSrc = val;
+        if (attr === "src" && el.tagName === "IMG") el.setAttribute("src", placeholder);
+        if (attr === "src" && el.tagName === "VIDEO") {
+          el.removeAttribute("src");
+          el.setAttribute("preload", "none");
+          el.load();
+        }
+        if (attr === "data-src") el.setAttribute("data-src", "");
+      });
+    });
+
     root.querySelectorAll("video").forEach((video) => {
-      const src = video.getAttribute("src") || "";
-      if (!src.startsWith("FOTOS/")) return;
-      video.dataset.encSrc = src;
-      video.removeAttribute("src");
-      video.setAttribute("preload", "none");
-      video.load();
+      if (!video.dataset.encSrc) return;
       const wrap = video.closest("figure") || video.parentElement;
       if (wrap && !wrap.querySelector(".film-loading")) {
         const tip = document.createElement("p");
@@ -127,13 +169,10 @@
   }
 
   function applyVideos(urls) {
-    document.querySelectorAll("video[data-enc-src]").forEach((video) => {
-      const path = video.dataset.encSrc;
-      if (!urls[path]) return;
-      video.src = urls[path];
-      delete video.dataset.encSrc;
-      const tip = video.parentElement?.querySelector(".film-loading");
-      if (tip) tip.remove();
+    applyMediaUrls(urls);
+    document.querySelectorAll(".film-loading").forEach((el) => {
+      const video = el.parentElement?.querySelector("video");
+      if (video && !video.dataset.encSrc) el.remove();
     });
   }
 
@@ -156,21 +195,22 @@
     sessionStorage.setItem(KEY_STORE, bytesToB64(raw));
 
     const allEntries = Object.entries(payload.media);
-    const images = allEntries.filter(([path, m]) => !isVideo(path, m.t));
+    const priority = allEntries.filter(([path, m]) => !isVideo(path, m.t) && isPriority(path));
+    const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isPriority(path));
     const videos = allEntries.filter(([path, m]) => isVideo(path, m.t));
 
     let urls = {};
     try {
-      // Todas las fotos antes de abrir, para que la galeria se vea completa
-      urls = await decryptMany(key, images, (done, total) => {
-        const pct = Math.max(5, Math.round((done / total) * 90));
-        setBusy(true, "Cargando fotos… " + pct + "%");
-      });
+      setBusy(true, "Abriendo… 15%");
+      Object.assign(
+        urls,
+        await decryptMany(key, priority, (done, total) => {
+          setBusy(true, "Abriendo… " + Math.max(15, Math.round((done / total) * 40)) + "%");
+        })
+      );
     } catch {
       return showError("No se pudo cargar. Revisa tu conexión.");
     }
-
-    setBusy(true, "Casi listo…");
 
     const style = document.createElement("style");
     style.textContent = swapText(payload.css, urls);
@@ -180,7 +220,7 @@
     const site = doc.getElementById("site");
     if (!site) return showError("No se pudo abrir la página.");
 
-    markVideosPending(site);
+    markPendingMedia(site, urls);
 
     const imported = document.importNode(site, true);
     document.body.appendChild(imported);
@@ -196,7 +236,15 @@
     script.src = URL.createObjectURL(new Blob([swapText(payload.js, urls)], { type: "text/javascript" }));
     document.body.appendChild(script);
 
-    // Videos en segundo plano (ya no bloquean la entrada)
+    // Resto de fotos en segundo plano (suave)
+    decryptMany(key, restImages, null)
+      .then((more) => {
+        Object.assign(urls, more);
+        applyMediaUrls(more);
+      })
+      .catch(() => {});
+
+    // Videos al final
     decryptMany(key, videos, null)
       .then((more) => applyVideos(more))
       .catch(() => {
@@ -206,9 +254,6 @@
       });
   }
 
-  // Los navegadores (sobre todo iPhone) solo dejan sonar audio si empieza con un toque.
-  // Al tocar "Entrar" se reproduce un silencio corto en este reproductor, y la pagina
-  // lo reutiliza despues para que la musica empiece sola al abrirse.
   function unlockAudio() {
     if (window.__kmAudio) return;
     try {
@@ -229,7 +274,7 @@
       if (p && p.catch) p.catch(() => {});
       window.__kmAudio = audio;
     } catch {
-      // sin audio: la musica empezara con el primer toque
+      // sin audio
     }
   }
 
@@ -249,7 +294,6 @@
 
   const saved = sessionStorage.getItem(KEY_STORE);
   if (saved && window.crypto && crypto.subtle) {
-    // Recarga con sesion guardada: no pedir login otra vez, solo cargar
     showResumeScreen("Entrando…");
     crypto.subtle
       .importKey("raw", b64ToBytes(saved), { name: "AES-GCM" }, true, ["decrypt"])
