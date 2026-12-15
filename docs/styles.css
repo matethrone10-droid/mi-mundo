@@ -584,7 +584,8 @@ body.is-resuming .gate__progress {
   max-height: min(68vh, 560px);
   object-fit: cover;
   border-radius: 10px;
-  background: #000;
+  background: #1a1214;
+  object-position: center;
 }
 
 .film .caption {

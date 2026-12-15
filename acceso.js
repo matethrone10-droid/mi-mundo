@@ -122,6 +122,68 @@
     return urls;
   }
 
+  // En iPhone/Android el <video> suele verse negro hasta play.
+  // Sacamos un frame y lo usamos de poster (como en web/desktop).
+  function primeVideoFrame(video) {
+    if (!video || video.dataset.primed === "1") return;
+    video.dataset.primed = "1";
+    video.setAttribute("preload", "metadata");
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+    video.playsInline = true;
+
+    const paintPoster = () => {
+      try {
+        if (!video.videoWidth || !video.videoHeight) return false;
+        const max = 720;
+        const scale = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        video.poster = canvas.toDataURL("image/jpeg", 0.72);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const revealFrame = () => {
+      if (paintPoster()) return;
+      const wasMuted = video.muted;
+      video.dataset.priming = "1";
+      video.muted = true;
+      const p = video.play();
+      const done = () => {
+        video.pause();
+        try {
+          video.currentTime = 0;
+        } catch {}
+        paintPoster();
+        video.muted = wasMuted;
+        delete video.dataset.priming;
+      };
+      if (p && typeof p.then === "function") {
+        p.then(done).catch(() => {
+          video.muted = wasMuted;
+          delete video.dataset.priming;
+        });
+      } else {
+        video.muted = wasMuted;
+        delete video.dataset.priming;
+      }
+    };
+
+    if (video.readyState >= 2) {
+      revealFrame();
+      return;
+    }
+    video.addEventListener("loadeddata", revealFrame, { once: true });
+    try {
+      video.load();
+    } catch {}
+  }
+
   function applyMediaUrls(urls) {
     Object.assign(window.__kmMedia, urls);
     document.querySelectorAll("[data-enc-src]").forEach((el) => {
@@ -129,7 +191,9 @@
       const url = urls[path];
       if (!url) return;
       if (el.tagName === "VIDEO") {
+        el.setAttribute("preload", "metadata");
         el.src = url;
+        primeVideoFrame(el);
       } else if (el.matches("button.shot")) {
         el.setAttribute("data-src", url);
         const img = el.querySelector("img");
@@ -168,6 +232,10 @@
         if (!val || !(val.startsWith("FOTOS/") || val.startsWith("music/") || val.startsWith("musica/"))) return;
         if (readyUrls[val]) {
           el.setAttribute(attr, readyUrls[val]);
+          if (el.tagName === "VIDEO") {
+            el.setAttribute("preload", "metadata");
+            primeVideoFrame(el);
+          }
           return;
         }
         el.dataset.encSrc = val;
@@ -175,7 +243,7 @@
         if (attr === "src" && (el.tagName === "VIDEO" || el.tagName === "AUDIO")) {
           el.removeAttribute("src");
           if (el.tagName === "VIDEO") {
-            el.setAttribute("preload", "none");
+            el.setAttribute("preload", "metadata");
             el.load();
           }
         }
