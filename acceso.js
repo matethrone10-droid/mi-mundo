@@ -77,6 +77,10 @@
     return (type || "").startsWith("video/") || /\.(mp4|m4v|mov|webm)$/i.test(path);
   }
 
+  function isAudio(path, type) {
+    return (type || "").startsWith("audio/") || /\.(mp3|m4a|ogg|wav)$/i.test(path);
+  }
+
   function isPriority(path) {
     return /IMG_3580|IMG_3522|IMG_3523|WhatsApp Image 2026-12-12/i.test(path);
   }
@@ -195,17 +199,19 @@
     sessionStorage.setItem(KEY_STORE, bytesToB64(raw));
 
     const allEntries = Object.entries(payload.media);
-    const priority = allEntries.filter(([path, m]) => !isVideo(path, m.t) && isPriority(path));
-    const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isPriority(path));
+    const priority = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && isPriority(path));
+    const audioFiles = allEntries.filter(([path, m]) => isAudio(path, m.t));
+    const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && !isPriority(path));
     const videos = allEntries.filter(([path, m]) => isVideo(path, m.t));
 
     let urls = {};
     try {
       setBusy(true, "Abriendo… 15%");
+      // Fotos del inicio + canciones ANTES de abrir (si no, sale "Sin audio")
       Object.assign(
         urls,
-        await decryptMany(key, priority, (done, total) => {
-          setBusy(true, "Abriendo… " + Math.max(15, Math.round((done / total) * 40)) + "%");
+        await decryptMany(key, priority.concat(audioFiles), (done, total) => {
+          setBusy(true, "Abriendo… " + Math.max(15, Math.round((done / total) * 55)) + "%");
         })
       );
     } catch {

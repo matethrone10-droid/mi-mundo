@@ -482,19 +482,20 @@ body.is-resuming .gate__progress {
   gap: 0.85rem;
   width: min(1100px, 100%);
   margin: 0 auto;
+  align-items: start; /* evita huecos negros al lado de fotos altas */
 }
 
 .shot {
   position: relative;
   overflow: hidden;
   border-radius: 8px;
-  background: #100c0e;
+  background: transparent;
   width: 100%;
+  height: fit-content;
   min-height: 0;
-  /* Sin aspect fijo: la foto se ve completa, no recortada */
   aspect-ratio: auto;
   content-visibility: auto;
-  contain-intrinsic-size: 360px 480px;
+  contain-intrinsic-size: auto 320px;
 }
 
 .shot .caption {
