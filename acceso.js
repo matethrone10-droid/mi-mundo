@@ -109,6 +109,9 @@
         const blobUrl = URL.createObjectURL(new Blob([data], { type: m.t }));
         urls[path] = blobUrl;
         window.__kmMedia[path] = blobUrl;
+        if (isAudio(path, m.t)) {
+          window.dispatchEvent(new CustomEvent("km-media", { detail: { [path]: blobUrl } }));
+        }
         done += m.s;
         if (onProgress) onProgress(done, total);
       }
@@ -221,7 +224,10 @@
 
     const allEntries = Object.entries(payload.media);
     const hero = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && isHero(path));
-    const audioFiles = allEntries.filter(([path, m]) => isAudio(path, m.t));
+    // O Children primero (mas liviana) para que la musica arranque ya
+    const audioFiles = allEntries
+      .filter(([path, m]) => isAudio(path, m.t))
+      .sort(([a], [b]) => Number(/o-children/i.test(b)) - Number(/o-children/i.test(a)));
     const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && !isHero(path));
     const videos = allEntries.filter(([path, m]) => isVideo(path, m.t));
 
