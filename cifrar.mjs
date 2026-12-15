@@ -20,7 +20,7 @@ const OUT = join(ROOT, "docs");
 const STATE_FILE = join(ROOT, ".cifrado.json");
 const ITERATIONS = 150000;
 // Si cambias esto, se vuelven a comprimir/cifrar todos los medios.
-const OPT_TAG = "web-v4-webp-1000-q72-720crf30";
+const OPT_TAG = "web-v5-webp-1000-q72-mp3-96k";
 
 const MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
@@ -126,7 +126,27 @@ async function optimizeForWeb(ref, raw) {
   const ext = extname(ref).toLowerCase();
 
   if (isAudioExt(ext)) {
-    return { data: raw, mime: MIME[ext] };
+    // Comprimir mp3 para que la musica arranque rapido en celular
+    const dir = mkdtempSync(join(tmpdir(), "km-aud-"));
+    const input = join(dir, "in" + ext);
+    const output = join(dir, "out.mp3");
+    writeFileSync(input, raw);
+    try {
+      await execFileAsync(
+        findFfmpeg(),
+        ["-y", "-i", input, "-vn", "-c:a", "libmp3lame", "-b:a", "96k", "-ac", "2", "-ar", "44100", output],
+        { windowsHide: true, maxBuffer: 20 * 1024 * 1024 }
+      );
+      const out = readFileSync(output);
+      rmSync(dir, { recursive: true, force: true });
+      if (out.length > 0 && out.length < raw.length) {
+        return { data: out, mime: "audio/mpeg" };
+      }
+    } catch (err) {
+      rmSync(dir, { recursive: true, force: true });
+      console.warn(`Aviso: no pude comprimir audio ${ref}, uso original. (${err.message || err})`);
+    }
+    return { data: raw, mime: MIME[ext] || "audio/mpeg" };
   }
 
   if (isVideoExt(ext)) {

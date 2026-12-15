@@ -228,9 +228,10 @@
     const urls = {};
     setBusy(true, "Abriendo…");
 
-    // Solo espera la foto del hero (max 3s). El resto va en segundo plano.
+    // Hero + musica en paralelo (max 3s). La musica comprimida debe llegar rapido.
     const heroTask = decryptMany(key, hero, null, urls);
-    await Promise.race([heroTask, sleep(BOOT_MS)]);
+    const audioTask = decryptMany(key, audioFiles, null, urls);
+    await Promise.race([Promise.all([heroTask, audioTask]), sleep(BOOT_MS)]);
 
     const style = document.createElement("style");
     style.textContent = swapText(payload.css, urls);
@@ -252,24 +253,21 @@
     const gate = document.getElementById("gate");
     if (gate) gate.hidden = true;
 
-    // JS sin depender de que las canciones ya esten: usa window.__kmMedia
     const script = document.createElement("script");
     script.src = URL.createObjectURL(new Blob([payload.js], { type: "text/javascript" }));
     document.body.appendChild(script);
 
-    // Canciones en cuanto se pueda (no bloquean la entrada)
-    decryptMany(key, audioFiles, null, urls)
+    // Si la musica no alcanzo en 3s, termina en cuanto pueda
+    audioTask
       .then((more) => applyMediaUrls(more))
       .catch(() => {});
 
-    // Resto de fotos
     heroTask
       .catch(() => {})
       .then(() => decryptMany(key, restImages, null, urls))
       .then((more) => applyMediaUrls(more))
       .catch(() => {});
 
-    // Videos al final
     decryptMany(key, videos, null, urls)
       .then((more) => applyVideos(more))
       .catch(() => {
