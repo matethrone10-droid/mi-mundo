@@ -5,7 +5,7 @@
   --cream-dim: rgba(244, 235, 224, 0.78);
   --gold: #e2bf8a;
   --gold-soft: rgba(226, 191, 138, 0.35);
-  --rose: #b56a6a;
+  --rose: #e2a0a0;
   --font-display: "Cormorant Garamond", Georgia, serif;
   --font-body: "Outfit", system-ui, sans-serif;
   --pad-x: max(1rem, env(safe-area-inset-left));
@@ -407,10 +407,11 @@ body.is-resuming .gate__progress {
 
 .letter__eyebrow {
   margin: 0 0 0.85rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.18em;
+  font-size: 0.8rem;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--rose);
+  color: #f0c4c4;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
 }
 
 .letter__heading {
@@ -482,20 +483,20 @@ body.is-resuming .gate__progress {
   gap: 0.85rem;
   width: min(1100px, 100%);
   margin: 0 auto;
-  align-items: start; /* evita huecos negros al lado de fotos altas */
+  align-items: stretch;
+  grid-auto-flow: dense;
 }
 
 .shot {
   position: relative;
   overflow: hidden;
   border-radius: 8px;
-  background: transparent;
+  background: #120d0f;
   width: 100%;
-  height: fit-content;
   min-height: 0;
-  aspect-ratio: auto;
+  aspect-ratio: 3 / 4;
   content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
+  contain-intrinsic-size: 300px 400px;
 }
 
 .shot .caption {
@@ -517,21 +518,22 @@ body.is-resuming .gate__progress {
   text-wrap: balance;
 }
 
-.shot--tall,
+.shot--tall {
+  grid-row: span 1;
+  aspect-ratio: 3 / 4;
+}
+
 .shot--wide {
-  grid-row: auto;
   grid-column: auto;
-  aspect-ratio: auto;
-  min-height: 0;
+  aspect-ratio: 3 / 4;
 }
 
 .shot img {
   width: 100%;
-  height: auto;
+  height: 100%;
   display: block;
-  object-fit: contain;
-  background: #100c0e;
-  /* Sin zoom al hover: menos trabado en celular */
+  object-fit: cover;
+  object-position: center 22%;
   transform: none;
   filter: saturate(1.04) contrast(1.02);
 }
@@ -702,9 +704,9 @@ body.is-resuming .gate__progress {
 
 /* —— Reveal —— */
 .reveal {
-  opacity: 0;
-  transform: translateY(28px);
-  transition: opacity 0.8s ease, transform 0.8s ease;
+  opacity: 0.45;
+  transform: translateY(16px);
+  transition: opacity 0.45s ease, transform 0.45s ease;
 }
 
 .reveal.is-visible {
@@ -840,14 +842,12 @@ body.is-locked .music-btn {
     gap: 0.9rem;
   }
 
-  .shot--wide {
-    grid-column: span 2;
-    aspect-ratio: auto;
-  }
-
+  /* Misma altura en todas: sin huecos negros entre fotos */
+  .shot--wide,
   .shot--tall {
-    grid-row: span 1;
-    aspect-ratio: auto;
+    grid-column: auto;
+    grid-row: auto;
+    aspect-ratio: 3 / 4;
     min-height: 0;
   }
 

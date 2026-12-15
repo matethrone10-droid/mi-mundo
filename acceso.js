@@ -1,9 +1,9 @@
 // Pantalla de acceso de la version publicada (la usa cifrar.mjs).
 // Descifra la pagina y las fotos en el navegador con el usuario y la contrasena.
-// Carga progresiva para que no se trabe en celular.
 (() => {
   const CONFIG = __CONFIG__;
   const KEY_STORE = "km_key";
+  const BOOT_MS = 3000;
 
   const form = document.getElementById("login-form");
   const userInput = document.getElementById("login-user");
@@ -12,12 +12,15 @@
   const progressEl = document.getElementById("login-progress");
   const submitBtn = form.querySelector('button[type="submit"]');
 
+  window.__kmMedia = window.__kmMedia || {};
+
   const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const bytesToB64 = (bytes) => {
     let s = "";
     bytes.forEach((b) => (s += String.fromCharCode(b)));
     return btoa(s);
   };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   async function deriveKey(user, pass) {
     const secret = String(user || "").trim().toUpperCase() + "\n" + String(pass || "").trim();
@@ -33,7 +36,6 @@
 
   async function fetchDecrypt(key, url) {
     const bust = url.includes("?") ? "&" : "?";
-    // cache default: si ya descifraste esta version, no vuelve a bajar todo
     const res = await fetch(url + bust + "v=" + encodeURIComponent(CONFIG.v || "1"), { cache: "default" });
     if (!res.ok) throw new Error("network");
     const buf = new Uint8Array(await res.arrayBuffer());
@@ -81,8 +83,8 @@
     return (type || "").startsWith("audio/") || /\.(mp3|m4a|ogg|wav)$/i.test(path);
   }
 
-  function isPriority(path) {
-    return /IMG_3580|IMG_3522|IMG_3523|WhatsApp Image 2026-12-12/i.test(path);
+  function isHero(path) {
+    return /IMG_3580/i.test(path);
   }
 
   function swapText(text, urls) {
@@ -94,8 +96,8 @@
     return text;
   }
 
-  async function decryptMany(key, entries, onProgress) {
-    const urls = {};
+  async function decryptMany(key, entries, onProgress, target) {
+    const urls = target || {};
     const queue = entries.slice();
     let done = 0;
     const total = entries.reduce((n, [, m]) => n + m.s, 0) || 1;
@@ -104,19 +106,21 @@
       while (queue.length) {
         const [path, m] = queue.shift();
         const data = await fetchDecrypt(key, "d/" + m.f);
-        urls[path] = URL.createObjectURL(new Blob([data], { type: m.t }));
+        const blobUrl = URL.createObjectURL(new Blob([data], { type: m.t }));
+        urls[path] = blobUrl;
+        window.__kmMedia[path] = blobUrl;
         done += m.s;
         if (onProgress) onProgress(done, total);
       }
     }
 
-    // Pocos workers = menos trabado en celular
     const workers = Math.min(3, Math.max(1, entries.length));
     await Promise.all(Array.from({ length: workers }, () => worker()));
     return urls;
   }
 
   function applyMediaUrls(urls) {
+    Object.assign(window.__kmMedia, urls);
     document.querySelectorAll("[data-enc-src]").forEach((el) => {
       const path = el.dataset.encSrc;
       const url = urls[path];
@@ -129,31 +133,48 @@
         if (img) img.src = url;
       } else if (el.tagName === "IMG") {
         el.src = url;
+      } else if (el.tagName === "AUDIO" || el.id === "bg-music") {
+        el.src = url;
       }
       delete el.dataset.encSrc;
     });
+
+    // Actualizar playlist de audio si ya cargo
+    const audio = document.getElementById("bg-music");
+    if (audio) {
+      for (const [path, url] of Object.entries(urls)) {
+        if (isAudio(path) && (!audio.src || audio.src.startsWith(location.origin) === false || /music\//.test(audio.getAttribute("src") || ""))) {
+          if (/gone-gone-gone|o-children/i.test(path)) {
+            // lo maneja script via __kmMedia
+          }
+        }
+      }
+    }
+    window.dispatchEvent(new CustomEvent("km-media", { detail: urls }));
   }
 
   function markPendingMedia(root, readyUrls) {
     const placeholder =
       "data:image/svg+xml," +
-      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="12"><rect width="100%" height="100%" fill="#161012"/></svg>');
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="4"><rect width="100%" height="100%" fill="#161012"/></svg>');
 
-    root.querySelectorAll("img[src], video[src], button.shot[data-src]").forEach((el) => {
-      const attrs = el.tagName === "VIDEO" || el.tagName === "IMG" ? ["src"] : ["data-src", "src"];
+    root.querySelectorAll("img[src], video[src], audio[src], button.shot[data-src]").forEach((el) => {
+      const attrs = el.matches("button.shot") ? ["data-src", "src"] : ["src"];
       attrs.forEach((attr) => {
         const val = el.getAttribute(attr);
-        if (!val || !val.startsWith("FOTOS/")) return;
+        if (!val || !(val.startsWith("FOTOS/") || val.startsWith("music/") || val.startsWith("musica/"))) return;
         if (readyUrls[val]) {
           el.setAttribute(attr, readyUrls[val]);
           return;
         }
         el.dataset.encSrc = val;
         if (attr === "src" && el.tagName === "IMG") el.setAttribute("src", placeholder);
-        if (attr === "src" && el.tagName === "VIDEO") {
+        if (attr === "src" && (el.tagName === "VIDEO" || el.tagName === "AUDIO")) {
           el.removeAttribute("src");
-          el.setAttribute("preload", "none");
-          el.load();
+          if (el.tagName === "VIDEO") {
+            el.setAttribute("preload", "none");
+            el.load();
+          }
         }
         if (attr === "data-src") el.setAttribute("data-src", "");
       });
@@ -199,24 +220,17 @@
     sessionStorage.setItem(KEY_STORE, bytesToB64(raw));
 
     const allEntries = Object.entries(payload.media);
-    const priority = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && isPriority(path));
+    const hero = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && isHero(path));
     const audioFiles = allEntries.filter(([path, m]) => isAudio(path, m.t));
-    const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && !isPriority(path));
+    const restImages = allEntries.filter(([path, m]) => !isVideo(path, m.t) && !isAudio(path, m.t) && !isHero(path));
     const videos = allEntries.filter(([path, m]) => isVideo(path, m.t));
 
-    let urls = {};
-    try {
-      setBusy(true, "Abriendo… 15%");
-      // Fotos del inicio + canciones ANTES de abrir (si no, sale "Sin audio")
-      Object.assign(
-        urls,
-        await decryptMany(key, priority.concat(audioFiles), (done, total) => {
-          setBusy(true, "Abriendo… " + Math.max(15, Math.round((done / total) * 55)) + "%");
-        })
-      );
-    } catch {
-      return showError("No se pudo cargar. Revisa tu conexión.");
-    }
+    const urls = {};
+    setBusy(true, "Abriendo…");
+
+    // Solo espera la foto del hero (max 3s). El resto va en segundo plano.
+    const heroTask = decryptMany(key, hero, null, urls);
+    await Promise.race([heroTask, sleep(BOOT_MS)]);
 
     const style = document.createElement("style");
     style.textContent = swapText(payload.css, urls);
@@ -238,20 +252,25 @@
     const gate = document.getElementById("gate");
     if (gate) gate.hidden = true;
 
+    // JS sin depender de que las canciones ya esten: usa window.__kmMedia
     const script = document.createElement("script");
-    script.src = URL.createObjectURL(new Blob([swapText(payload.js, urls)], { type: "text/javascript" }));
+    script.src = URL.createObjectURL(new Blob([payload.js], { type: "text/javascript" }));
     document.body.appendChild(script);
 
-    // Resto de fotos en segundo plano (suave)
-    decryptMany(key, restImages, null)
-      .then((more) => {
-        Object.assign(urls, more);
-        applyMediaUrls(more);
-      })
+    // Canciones en cuanto se pueda (no bloquean la entrada)
+    decryptMany(key, audioFiles, null, urls)
+      .then((more) => applyMediaUrls(more))
+      .catch(() => {});
+
+    // Resto de fotos
+    heroTask
+      .catch(() => {})
+      .then(() => decryptMany(key, restImages, null, urls))
+      .then((more) => applyMediaUrls(more))
       .catch(() => {});
 
     // Videos al final
-    decryptMany(key, videos, null)
+    decryptMany(key, videos, null, urls)
       .then((more) => applyVideos(more))
       .catch(() => {
         document.querySelectorAll(".film-loading").forEach((el) => {

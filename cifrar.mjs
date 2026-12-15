@@ -20,7 +20,7 @@ const OUT = join(ROOT, "docs");
 const STATE_FILE = join(ROOT, ".cifrado.json");
 const ITERATIONS = 150000;
 // Si cambias esto, se vuelven a comprimir/cifrar todos los medios.
-const OPT_TAG = "web-v3-1100-q70-720crf30";
+const OPT_TAG = "web-v4-webp-1000-q72-720crf30";
 
 const MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
@@ -157,14 +157,14 @@ async function optimizeForWeb(ref, raw) {
     }
   }
 
-  // Imagenes: max 1400px, jpeg liviano (los originales en FOTOS/ no se tocan)
+  // Imagenes: WebP liviano (los originales en FOTOS/ no se tocan)
   try {
     const data = await sharp(raw)
       .rotate()
-      .resize({ width: 1100, height: 1100, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 70, mozjpeg: true })
+      .resize({ width: 1000, height: 1000, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 72 })
       .toBuffer();
-    return { data, mime: "image/jpeg" };
+    return { data, mime: "image/webp" };
   } catch (err) {
     console.warn(`Aviso: no pude comprimir imagen ${ref}, uso original. (${err.message || err})`);
     return { data: raw, mime: MIME[ext] };
