@@ -64,7 +64,8 @@ if (!/id="site"/.test(html)) fail('No encuentro el contenedor id="site" en index
 
 const refs = new Set();
 for (const text of [html, js, css]) {
-  for (const m of text.matchAll(/["'(]\s*((?:\.\/)?(?:FOTOS|musica|music)\/[^"'()<>]+?)\s*["')]/g)) {
+  // Permite espacios y parentesis en nombres (ej. "foto (1).jpeg")
+  for (const m of text.matchAll(/["']\s*((?:\.\/)?(?:FOTOS|musica|music)\/[^"']+?)\s*["']/g)) {
     refs.add(m[1].replace(/^\.\//, ""));
   }
 }
